@@ -8,43 +8,518 @@
   <style>
     body { font-family: sans-serif; margin: 0; padding: 12px; }
     #map { height: 60vh; width: 100%; margin-top: 12px; }
+    .room-code { font-size: 2rem; font-weight: bold; letter-spacing: 0.15em; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    input { padding: 6px; }
   </style>
 </head>
 <body>
   <h1>Backyard Ultra Tracker</h1>
   <button id="startTracking" type="button">Start tracking</button>
   <p id="status" aria-live="polite">Location tracking has not started.</p>
+
+  <section id="hostPanel">
+    <h2>Host a race</h2>
+    <div class="controls">
+      <label>Your name <input id="hostName" type="text" autocomplete="name"></label>
+      <button id="createRace" type="button">Create race</button>
+    </div>
+    <div id="hostRoomInfo" hidden>
+      <p>Room code</p>
+      <div id="roomCodeDisplay" class="room-code"></div>
+      <p id="hostNameDisplay"></p>
+      <div id="hostLoopControls" hidden>
+        <div class="controls">
+          <button id="generateLoop" type="button">Generate loop from start</button>
+          <button id="drawManual" type="button">Draw loop manually</button>
+          <button id="finishLoop" type="button" hidden>Finish loop</button>
+          <button id="undoPoint" type="button" hidden>Undo last point</button>
+          <button id="clearManual" type="button" hidden>Clear</button>
+          <button id="lockLoop" type="button" hidden>Lock loop</button>
+        </div>
+        <p id="manualHelp" hidden>Tap the map to add route points; the start is already included.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="runnerPanel">
+    <h2>Join a race</h2>
+    <div class="controls">
+      <label>Room code <input id="roomCodeInput" type="text" maxlength="4" autocomplete="off"></label>
+      <button id="joinRace" type="button">Join race</button>
+    </div>
+  </section>
+
+  <p id="loopLength" aria-live="polite"></p>
   <div id="map"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script>
-    const statusEl = document.getElementById("status");
-    const startButton = document.getElementById("startTracking");
-    let watchId = null;
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getDatabase,
+      ref,
+      get,
+      runTransaction,
+      update,
+      onValue
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
 
-    // Map starts at a neutral position until we get a GPS fix
+    const firebaseConfig = {
+      apiKey: "AIzaSyCvyKZqEoG5yDDXnCxV6rW8jMg0aOJxR6w",
+      authDomain: "backyard-ultra-cd4fd.firebaseapp.com",
+      databaseURL: "https://backyard-ultra-cd4fd-default-rtdb.europe-west1.firebasedatabase.app/",
+      projectId: "backyard-ultra-cd4fd",
+      storageBucket: "backyard-ultra-cd4fd.firebasestorage.app",
+      messagingSenderId: "726998040712",
+      appId: "1:726998040712:web:3150207298c665f2875f3d",
+      measurementId: "G-D0GFNX4V3D"
+    };
+    const app = initializeApp(firebaseConfig);
+    const database = getDatabase(app);
+
+    const statusEl = document.getElementById("status");
+    const loopLengthEl = document.getElementById("loopLength");
+    const startButton = document.getElementById("startTracking");
+    const generateLoopButton = document.getElementById("generateLoop");
+    const createRaceButton = document.getElementById("createRace");
+    const joinRaceButton = document.getElementById("joinRace");
+    const hostPanel = document.getElementById("hostPanel");
+    const runnerPanel = document.getElementById("runnerPanel");
+    const hostRoomInfo = document.getElementById("hostRoomInfo");
+    const hostLoopControls = document.getElementById("hostLoopControls");
+    const roomCodeDisplay = document.getElementById("roomCodeDisplay");
+    const hostNameInput = document.getElementById("hostName");
+    const hostNameDisplay = document.getElementById("hostNameDisplay");
+    const roomCodeInput = document.getElementById("roomCodeInput");
+    const manualHelp = document.getElementById("manualHelp");
+    const finishLoopButton = document.getElementById("finishLoop");
+    const undoPointButton = document.getElementById("undoPoint");
+    const clearManualButton = document.getElementById("clearManual");
+    const lockLoopButton = document.getElementById("lockLoop");
+    const ORS_API_KEY = "PASTE_YOUR_KEY_HERE";
+    const LOOP_LENGTH_M = 6706;
+    const ROOM_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+    let watchId = null;
+    let marker = null;
+    let currentGpsPosition = null;
+    let firstFix = true;
+    let loopSeed = 1;
+    let loopCoords = [];
+    let loopLine = null;
+    let startMarker = null;
+    let manualLine = null;
+    let manualCoords = [];
+    let manualDrawing = false;
+    let roomCode = null;
+    let startPosition = null;
+    let raceRole = null;
+    let raceLocked = false;
+    let hostName = "";
+
+    // The map and tile layer are available globally from Leaflet's classic script.
     const map = L.map("map").setView([52.52, 13.405], 13);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: "&copy; OpenStreetMap contributors"
     }).addTo(map);
 
-    let marker = null;
-    let firstFix = true;
+    function setStatus(message) {
+      statusEl.textContent = message;
+    }
+
+    function setStartMarker(start) {
+      if (startMarker) {
+        map.removeLayer(startMarker);
+      }
+      startMarker = L.marker([start.lat, start.lng], {
+        title: "Start / Base"
+      }).bindTooltip("Start / Base", { permanent: true }).addTo(map);
+    }
+
+    function calculateLoopLengthM(coords) {
+      const earthRadiusM = 6371000;
+      let total = 0;
+      for (let i = 1; i < coords.length; i += 1) {
+        const [lng1, lat1] = coords[i - 1];
+        const [lng2, lat2] = coords[i];
+        const toRadians = (degrees) => degrees * Math.PI / 180;
+        const latDelta = toRadians(lat2 - lat1);
+        const lngDelta = toRadians(lng2 - lng1);
+        const a = Math.min(1, Math.sin(latDelta / 2) ** 2 +
+          Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) *
+          Math.sin(lngDelta / 2) ** 2);
+        total += 2 * earthRadiusM * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+      return total;
+    }
+
+    function closedLoopFrom(coords, start) {
+      const closed = coords.map(([lng, lat]) => [lng, lat]);
+      if (closed.length === 0) {
+        throw new Error("The loop has no route points.");
+      }
+      closed[0] = [start.lng, start.lat];
+      closed[closed.length - 1] = [start.lng, start.lat];
+      if (closed.length < 3) {
+        throw new Error("Add at least one route point before finishing the loop.");
+      }
+      return closed;
+    }
+
+    function drawLoop(coords) {
+      loopCoords = coords;
+      const latlngs = coords.map(([longitude, latitude]) => [latitude, longitude]);
+      if (loopLine) {
+        map.removeLayer(loopLine);
+      }
+      loopLine = L.polyline(latlngs, { color: "red", weight: 4 }).addTo(map);
+      map.fitBounds(loopLine.getBounds());
+      loopLengthEl.textContent =
+        `Loop length: ${(calculateLoopLengthM(coords) / 1000).toFixed(2)} km`;
+      lockLoopButton.hidden = raceRole !== "host" || raceLocked;
+    }
+
+    async function generateLoop(lat, lng, seed) {
+      if (!ORS_API_KEY || ORS_API_KEY === "PASTE_YOUR_KEY_HERE") {
+        throw new Error("Replace PASTE_YOUR_KEY_HERE with your OpenRouteService API key.");
+      }
+
+      let response;
+      try {
+        response = await fetch(
+          "https://api.openrouteservice.org/v2/directions/foot-walking/geojson",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": ORS_API_KEY
+            },
+            body: JSON.stringify({
+              coordinates: [[lng, lat]],
+              options: {
+                round_trip: { length: LOOP_LENGTH_M, points: 3, seed }
+              }
+            })
+          }
+        );
+      } catch (error) {
+        if (error instanceof TypeError) {
+          throw new Error(
+            "Network or CORS error. Check your connection and load this page from localhost rather than file://."
+          );
+        }
+        throw error;
+      }
+      if (!response.ok) {
+        throw new Error(`OpenRouteService request failed (${response.status}).`);
+      }
+
+      const data = await response.json();
+      const routeCoords = data.features[0].geometry.coordinates;
+      return closedLoopFrom(routeCoords, { lat, lng });
+    }
+
+    function makeRoomCode() {
+      const randomValues = new Uint8Array(4);
+      crypto.getRandomValues(randomValues);
+      return Array.from(randomValues, (value) => ROOM_LETTERS[value % ROOM_LETTERS.length]).join("");
+    }
+
+    function getCurrentPositionOnce() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error("Geolocation is not supported by this browser."));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          resolve,
+          (error) => reject(new Error(`Unable to get your location: ${error.message}`)),
+          { enableHighAccuracy: true, timeout: 15000 }
+        );
+      });
+    }
+
+    async function getHostStartPosition() {
+      if (currentGpsPosition) {
+        return {
+          lat: currentGpsPosition.latitude,
+          lng: currentGpsPosition.longitude
+        };
+      }
+      setStatus("Getting your GPS position for the race start…");
+      const position = await getCurrentPositionOnce();
+      currentGpsPosition = position.coords;
+      return {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude
+      };
+    }
+
+    async function createRace() {
+      if (raceRole) {
+        setStatus("This page is already hosting or joined to a race.");
+        return;
+      }
+      createRaceButton.disabled = true;
+      createRaceButton.textContent = "Creating…";
+      setStatus("Preparing your race...");
+      try {
+        hostName = hostNameInput.value.trim();
+        startPosition = await getHostStartPosition();
+
+        setStatus("Checking for an available room code...");
+        let createdCode = null;
+        for (let attempt = 0; attempt < 12; attempt += 1) {
+          const candidate = makeRoomCode();
+          const roomRef = ref(database, `rooms/${candidate}`);
+          const result = await runTransaction(roomRef, (currentRoom) => {
+            if (currentRoom !== null) {
+              return;
+            }
+            return {
+              start: { ...startPosition, createdAt: Date.now() },
+              status: "setup"
+            };
+          }, { applyLocally: false });
+          if (result.committed) {
+            createdCode = candidate;
+            break;
+          }
+        }
+        if (!createdCode) {
+          throw new Error("Could not find an unused room code. Please try again.");
+        }
+
+        roomCode = createdCode;
+        raceRole = "host";
+        hostRoomInfo.hidden = false;
+        hostLoopControls.hidden = false;
+        runnerPanel.hidden = true;
+        roomCodeDisplay.textContent = roomCode;
+        hostNameDisplay.textContent = hostName ? `Host: ${hostName}` : "";
+        setStartMarker(startPosition);
+        map.setView([startPosition.lat, startPosition.lng], 17);
+        setStatus(`Race ${roomCode} created. Draw or generate a loop, then lock it.`);
+      } catch (error) {
+        setStatus(`Could not create race: ${error.message}`);
+      } finally {
+        createRaceButton.disabled = false;
+        createRaceButton.textContent = "Create race";
+      }
+    }
+
+    function stopManualDrawing() {
+      manualDrawing = false;
+      map.getContainer().style.cursor = "";
+      finishLoopButton.hidden = true;
+      undoPointButton.hidden = true;
+      clearManualButton.hidden = true;
+      manualHelp.hidden = true;
+      document.getElementById("drawManual").textContent = "Draw loop manually";
+      if (manualLine) {
+        map.removeLayer(manualLine);
+        manualLine = null;
+      }
+      manualCoords = [];
+    }
+
+    function updateManualLine() {
+      if (manualLine) {
+        map.removeLayer(manualLine);
+        manualLine = null;
+      }
+      if (manualCoords.length > 1) {
+        const latlngs = manualCoords.map(([lng, lat]) => [lat, lng]);
+        manualLine = L.polyline(latlngs, { color: "red", weight: 4, opacity: 0.65 }).addTo(map);
+      }
+      undoPointButton.disabled = manualCoords.length <= 1;
+    }
+
+    function startManualDrawing() {
+      if (raceRole !== "host" || raceLocked || !startPosition) return;
+      if (manualDrawing) {
+        stopManualDrawing();
+        setStatus("Manual loop drawing cancelled.");
+        return;
+      }
+      if (loopLine) {
+        map.removeLayer(loopLine);
+        loopLine = null;
+        loopCoords = [];
+        loopLengthEl.textContent = "";
+        lockLoopButton.hidden = true;
+      }
+      manualCoords = [[startPosition.lng, startPosition.lat]];
+      manualDrawing = true;
+      finishLoopButton.hidden = false;
+      undoPointButton.hidden = false;
+      clearManualButton.hidden = false;
+      manualHelp.hidden = false;
+      document.getElementById("drawManual").textContent = "Cancel drawing";
+      map.getContainer().style.cursor = "crosshair";
+      updateManualLine();
+      setStatus("Manual drawing started at the race base. Tap the map to add route points.");
+    }
+
+    async function finishManualLoop() {
+      if (!manualDrawing) return;
+      try {
+        const closedCoords = closedLoopFrom(
+          [...manualCoords, [startPosition.lng, startPosition.lat]],
+          startPosition
+        );
+        stopManualDrawing();
+        drawLoop(closedCoords);
+        setStatus("Loop finished. Review it, then lock the loop for runners.");
+      } catch (error) {
+        setStatus(error.message);
+      }
+    }
+
+    async function generateHostLoop() {
+      if (raceRole !== "host" || raceLocked || !startPosition) return;
+      const seed = loopSeed;
+      loopSeed += 1;
+      stopManualDrawing();
+      generateLoopButton.disabled = true;
+      setStatus("Generating loop from the race start…");
+      try {
+        const coords = await generateLoop(startPosition.lat, startPosition.lng, seed);
+        drawLoop(coords);
+        setStatus("Loop generated. Click again for another variant, or lock this loop.");
+      } catch (error) {
+        setStatus(`Could not generate loop: ${error.message}`);
+      } finally {
+        generateLoopButton.disabled = false;
+      }
+    }
+
+    async function lockLoop() {
+      if (raceRole !== "host" || raceLocked || loopCoords.length < 3) {
+        setStatus("Create a loop before locking it.");
+        return;
+      }
+      lockLoopButton.disabled = true;
+      try {
+        const lengthM = calculateLoopLengthM(loopCoords);
+        await update(ref(database, `rooms/${roomCode}`), {
+          loop: {
+            coords: loopCoords,
+            lengthM,
+            lockedAt: Date.now()
+          },
+          status: "ready"
+        });
+        raceLocked = true;
+        generateLoopButton.hidden = true;
+        document.getElementById("drawManual").hidden = true;
+        lockLoopButton.hidden = true;
+        setStatus(`Loop locked for room ${roomCode}. Runners can now join.`);
+      } catch (error) {
+        setStatus(`Could not lock loop: ${error.message}`);
+      } finally {
+        lockLoopButton.disabled = false;
+      }
+    }
+
+    async function joinRace() {
+      if (raceRole) {
+        setStatus("This page is already hosting or joined to a race.");
+        return;
+      }
+      const code = roomCodeInput.value.trim().toUpperCase();
+      if (!/^[A-HJ-NP-Z]{4}$/.test(code)) {
+        setStatus("Enter a valid 4-letter room code.");
+        return;
+      }
+
+      joinRaceButton.disabled = true;
+      setStatus(`Looking up room ${code}…`);
+      try {
+        const roomRef = ref(database, `rooms/${code}`);
+        const snapshot = await get(roomRef);
+        if (!snapshot.exists()) {
+          throw new Error(`Room ${code} was not found.`);
+        }
+
+        raceRole = "runner";
+        roomCode = code;
+        hostPanel.hidden = true;
+        setStatus(`Joined room ${code}. Waiting for the host to lock the loop...`);
+        onValue(roomRef, (roomSnapshot) => {
+          const room = roomSnapshot.val();
+          if (!room || !room.start) {
+            setStatus(`Room ${code} no longer has a start position.`);
+            return;
+          }
+          startPosition = room.start;
+          setStartMarker(startPosition);
+          if (room.status === "ready" && room.loop && Array.isArray(room.loop.coords)) {
+            raceLocked = true;
+            drawLoop(room.loop.coords);
+            setStatus(`Joined room ${code}. The locked loop is ready.`);
+          } else {
+            setStatus("Waiting for host to lock the loop...");
+          }
+        }, (error) => {
+          setStatus(`Could not listen for room updates: ${error.message}`);
+        });
+      } catch (error) {
+        setStatus(`Could not join race: ${error.message}`);
+      } finally {
+        joinRaceButton.disabled = false;
+      }
+    }
+
+    createRaceButton.addEventListener("click", createRace);
+    generateLoopButton.addEventListener("click", generateHostLoop);
+    document.getElementById("drawManual").addEventListener("click", startManualDrawing);
+    finishLoopButton.addEventListener("click", finishManualLoop);
+    undoPointButton.addEventListener("click", () => {
+      if (manualDrawing && manualCoords.length > 1) {
+        manualCoords.pop();
+        updateManualLine();
+      }
+    });
+    clearManualButton.addEventListener("click", () => {
+      if (manualDrawing) {
+        manualCoords = [[startPosition.lng, startPosition.lat]];
+        updateManualLine();
+        setStatus("Manual route points cleared. The race start remains included.");
+      }
+    });
+    lockLoopButton.addEventListener("click", lockLoop);
+    joinRaceButton.addEventListener("click", joinRace);
+    roomCodeInput.addEventListener("input", () => {
+      roomCodeInput.value = roomCodeInput.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+    });
+
+    map.on("click", (event) => {
+      if (!manualDrawing || raceRole !== "host" || raceLocked) return;
+      manualCoords.push([event.latlng.lng, event.latlng.lat]);
+      updateManualLine();
+      setStatus(`${manualCoords.length - 1} route point(s) added. Finish the loop when ready.`);
+    });
 
     startButton.addEventListener("click", () => {
       if (!navigator.geolocation) {
-        statusEl.textContent = "Geolocation is not supported by this browser.";
+        setStatus("Geolocation is not supported by this browser.");
         return;
       }
       if (watchId !== null) return;
 
-      statusEl.textContent = "Waiting for your location…";
+      setStatus("Waiting for your location…");
       watchId = navigator.geolocation.watchPosition(
         (position) => {
+          currentGpsPosition = position.coords;
           const { latitude, longitude, accuracy } = position.coords;
-          statusEl.textContent =
-            `Lat: ${latitude.toFixed(5)}, Lng: ${longitude.toFixed(5)}, Accuracy: ${accuracy.toFixed(0)} m`;
+          if (!raceRole) {
+            setStatus(
+              `Lat: ${latitude.toFixed(5)}, Lng: ${longitude.toFixed(5)}, Accuracy: ${accuracy.toFixed(0)} m`
+            );
+          }
 
           const latlng = [latitude, longitude];
           if (!marker) {
@@ -54,14 +529,18 @@
           }
 
           if (firstFix) {
-            map.setView(latlng, 17);
+            if (!loopLine && !startMarker) {
+              map.setView(latlng, 17);
+            }
             firstFix = false;
-          } else {
+          } else if (!raceRole) {
             map.panTo(latlng);
           }
         },
         (error) => {
-          statusEl.textContent = `Unable to get your location: ${error.message}`;
+          if (!raceRole) {
+            setStatus(`Unable to get your location: ${error.message}`);
+          }
           watchId = null;
         },
         { enableHighAccuracy: true }
