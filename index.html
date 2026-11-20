@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backyard Ultra Tracker</title>
+</head>
+<body>
+  <h1>Backyard Ultra Tracker</h1>
+  <button id="startTracking" type="button">Start tracking</button>
+  <p id="status" aria-live="polite">Location tracking has not started.</p>
+
+  <script>
+    const status = document.getElementById("status");
+    const startButton = document.getElementById("startTracking");
+    let watchId = null;
+
+    startButton.addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        status.textContent = "Geolocation is not supported by this browser.";
+        return;
+      }
+
+      if (watchId !== null) return;
+
+      status.textContent = "Waiting for your location…";
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const { latitude, longitude, accuracy } = position.coords;
+          status.textContent = `Latitude: ${latitude}, Longitude: ${longitude}, Accuracy: ${accuracy} meters`;
+        },
+        (error) => {
+          status.textContent = `Unable to get your location: ${error.message}`;
+          watchId = null;
+        },
+        { enableHighAccuracy: true }
+      );
+    });
+  </script>
+</body>
+</html>
