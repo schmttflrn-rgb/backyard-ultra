@@ -4,33 +4,64 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Backyard Ultra Tracker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 12px; }
+    #map { height: 60vh; width: 100%; margin-top: 12px; }
+  </style>
 </head>
 <body>
   <h1>Backyard Ultra Tracker</h1>
   <button id="startTracking" type="button">Start tracking</button>
   <p id="status" aria-live="polite">Location tracking has not started.</p>
+  <div id="map"></div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const status = document.getElementById("status");
+    const statusEl = document.getElementById("status");
     const startButton = document.getElementById("startTracking");
     let watchId = null;
 
+    // Map starts at a neutral position until we get a GPS fix
+    const map = L.map("map").setView([52.52, 13.405], 13);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    let marker = null;
+    let firstFix = true;
+
     startButton.addEventListener("click", () => {
       if (!navigator.geolocation) {
-        status.textContent = "Geolocation is not supported by this browser.";
+        statusEl.textContent = "Geolocation is not supported by this browser.";
         return;
       }
-
       if (watchId !== null) return;
 
-      status.textContent = "Waiting for your location…";
+      statusEl.textContent = "Waiting for your location…";
       watchId = navigator.geolocation.watchPosition(
         (position) => {
           const { latitude, longitude, accuracy } = position.coords;
-          status.textContent = `Latitude: ${latitude}, Longitude: ${longitude}, Accuracy: ${accuracy} meters`;
+          statusEl.textContent =
+            `Lat: ${latitude.toFixed(5)}, Lng: ${longitude.toFixed(5)}, Accuracy: ${accuracy.toFixed(0)} m`;
+
+          const latlng = [latitude, longitude];
+          if (!marker) {
+            marker = L.marker(latlng).addTo(map);
+          } else {
+            marker.setLatLng(latlng);
+          }
+
+          if (firstFix) {
+            map.setView(latlng, 17);
+            firstFix = false;
+          } else {
+            map.panTo(latlng);
+          }
         },
         (error) => {
-          status.textContent = `Unable to get your location: ${error.message}`;
+          statusEl.textContent = `Unable to get your location: ${error.message}`;
           watchId = null;
         },
         { enableHighAccuracy: true }
