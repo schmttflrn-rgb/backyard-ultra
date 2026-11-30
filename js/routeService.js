@@ -4,12 +4,53 @@ import {
   closedLoopFrom
 } from "./raceLogic.js";
 
+const TURN_MANEUVERS = new Set([
+  "turn",
+  "end of road",
+  "fork",
+  "merge",
+  "on ramp",
+  "off ramp",
+  "roundabout",
+  "exit roundabout"
+]);
+
+function getManeuverInstruction(maneuver) {
+  const { type, modifier } = maneuver || {};
+  if (!TURN_MANEUVERS.has(type) || typeof modifier !== "string") return null;
+  if (type === "roundabout") {
+    return `At the roundabout, take the ${modifier} exit`;
+  }
+  if (type === "fork") return `Keep ${modifier}`;
+  if (type === "end of road") return `At the end of the path, turn ${modifier}`;
+  if (type === "merge") return `Merge ${modifier}`;
+  return `Turn ${modifier}`;
+}
+
+function getRouteDirections(legs) {
+  const directions = [];
+  let distanceAlongRouteM = 0;
+  for (const leg of legs || []) {
+    for (const step of leg.steps || []) {
+      const instruction = getManeuverInstruction(step.maneuver);
+      if (instruction && Number.isFinite(step.distance) && step.distance > 0) {
+        directions.push({
+          text: step.name ? `${instruction} onto ${step.name}` : instruction,
+          distanceAlongRouteM
+        });
+      }
+      if (Number.isFinite(step.distance)) distanceAlongRouteM += step.distance;
+    }
+  }
+  return directions;
+}
+
 // Request a foot route through longitude/latitude waypoints.
 export async function routeThrough(points) {
   const coordinateList = points
     .map(([lng, lat]) => `${lng},${lat}`)
     .join(";");
-  const url = `${ROUTER_URL}${coordinateList}?overview=full&geometries=geojson&alternatives=true&continue_straight=false`;
+  const url = `${ROUTER_URL}${coordinateList}?overview=full&geometries=geojson&steps=true&alternatives=true&continue_straight=false`;
 
   let response;
   try {
@@ -33,7 +74,8 @@ export async function routeThrough(points) {
 
   const routes = data.routes.map((route) => ({
     coords: route.geometry.coordinates,
-    distance: route.distance
+    distance: route.distance,
+    directions: getRouteDirections(route.legs)
   }));
   return routes.length === 1
     ? routes[0]
@@ -106,10 +148,10 @@ export async function generateLoop(startLat, startLng, variant) {
       const score = difference + (reuseMeters * 8);
       const isClosedLoop = hasTrueClosedLoop(coords, startLat, startLng);
 
-      fallbackResult ||= { coords, distance: routeDistance };
+      fallbackResult ||= { coords, distance: routeDistance, directions: result.directions };
       if (isClosedLoop && reuseMeters / routeDistance < 0.08 && score < bestScore) {
         bestScore = score;
-        bestResult = { coords, distance: routeDistance };
+        bestResult = { coords, distance: routeDistance, directions: result.directions };
       }
     }
 
@@ -128,5 +170,13 @@ export async function generateLoop(startLat, startLng, variant) {
     bestResult = fallbackResult;
   }
 
-  return bestResult;
+  // Keep turn cues aligned with the route after its geometry is fitted to 6.7 km.
+  const directionScale = LOOP_LENGTH_M / bestResult.distance;
+  return {
+    ...bestResult,
+    directions: bestResult.directions.map((direction) => ({
+      ...direction,
+      distanceAlongRouteM: direction.distanceAlongRouteM * directionScale
+    }))
+  };
 }

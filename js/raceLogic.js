@@ -17,6 +17,44 @@ export function calculateLoopLengthM(coords) {
   return total;
 }
 
+function getBearingDegrees(start, end) {
+  const toRadians = (degrees) => degrees * Math.PI / 180;
+  const latitude1 = toRadians(start[1]);
+  const latitude2 = toRadians(end[1]);
+  const longitudeDelta = toRadians(end[0] - start[0]);
+  const y = Math.sin(longitudeDelta) * Math.cos(latitude2);
+  const x = Math.cos(latitude1) * Math.sin(latitude2) -
+    Math.sin(latitude1) * Math.cos(latitude2) * Math.cos(longitudeDelta);
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+// Build basic turn cues for manually drawn routes that have no router instructions.
+export function getLoopTurnDirections(coords) {
+  if (!Array.isArray(coords) || coords.length < 3) return [];
+  const directions = [];
+  let distanceAlongRouteM = 0;
+
+  for (let index = 1; index < coords.length - 1; index += 1) {
+    distanceAlongRouteM +=
+      calculateLoopLengthM([coords[index - 1], coords[index]]);
+    const incomingBearing = getBearingDegrees(coords[index - 1], coords[index]);
+    const outgoingBearing = getBearingDegrees(coords[index], coords[index + 1]);
+    const turn = ((outgoingBearing - incomingBearing + 540) % 360) - 180;
+    const turnMagnitude = Math.abs(turn);
+
+    if (turnMagnitude >= 35 && turnMagnitude < 150) {
+      directions.push({
+        text: `Turn ${turn < 0 ? "left" : "right"}`,
+        distanceAlongRouteM
+      });
+    } else if (turnMagnitude >= 150) {
+      directions.push({ text: "Make a U-turn", distanceAlongRouteM });
+    }
+  }
+
+  return directions;
+}
+
 // Normalize generated and manually drawn routes to start and end at the base.
 export function closedLoopFrom(coords, start) {
   const closed = coords.map(([lng, lat]) => [lng, lat]);
@@ -35,6 +73,7 @@ export function closedLoopFrom(coords, start) {
 }
 
 // Scale around the base so loop geometry measures the exact target distance.
+// This can move points slightly off the underlying mapped paths.
 export function fitLoopToLength(coords, targetM) {
   if (!Number.isFinite(targetM) || targetM <= 0) {
     throw new Error("The target loop length must be a positive distance.");

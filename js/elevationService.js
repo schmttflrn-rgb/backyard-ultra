@@ -13,6 +13,7 @@ function sampleRoute(coords) {
     throw new Error("The loop has invalid coordinates for elevation lookup.");
   }
 
+  // Keep requests small while sampling densely enough for a useful terrain estimate.
   const samples = [coords[0]];
   let distanceAlongRoute = 0;
   let nextSampleDistance = SAMPLE_INTERVAL_M;
@@ -53,6 +54,7 @@ export function calculateElevationGain(elevations) {
     throw new Error("The elevation service returned invalid data.");
   }
 
+  // A short median filter reduces false ascent from small terrain-grid fluctuations.
   const filtered = elevations.map((elevation, index) => median([
     elevations[Math.max(0, index - 1)],
     elevation,

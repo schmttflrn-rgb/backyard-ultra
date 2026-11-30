@@ -252,6 +252,20 @@ input::placeholder { color: #788276; }
   margin: 14px 0;
 }
 
+.navigation-guidance {
+  display: grid;
+  gap: 5px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #53643d;
+  border-radius: 12px;
+  background: #232d1e;
+}
+
+.navigation-guidance .panel-kicker { margin-bottom: 0; color: var(--lime); }
+#navigationInstruction { font-size: 20px; line-height: 1.25; }
+#navigationDistance { color: #d3ddc8; font-size: 14px; font-variant-numeric: tabular-nums; }
+
 .race-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .controls-spaced { margin-top: 14px; }
 .role-selector { min-width: 300px; }

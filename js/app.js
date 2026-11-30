@@ -13,6 +13,7 @@ import {
   closedLoopFrom,
   formatCountdown,
   fitLoopToLength,
+  getLoopTurnDirections,
   getMissedLoopStartNumber as calculateMissedLoopStartNumber,
   getParticipantRaceStats as calculateParticipantRaceStats,
   getParticipantStateLabel as calculateParticipantStateLabel,
@@ -54,6 +55,9 @@ const clearManualButton = document.getElementById("clearManual");
 const lockLoopButton = document.getElementById("lockLoop");
 const startRaceButton = document.getElementById("startRace");
 const raceDashboard = document.getElementById("raceDashboard");
+const navigationGuidance = document.getElementById("navigationGuidance");
+const navigationInstruction = document.getElementById("navigationInstruction");
+const navigationDistance = document.getElementById("navigationDistance");
 const currentLoopNumberEl = document.getElementById("currentLoopNumber");
 const loopTimeRemainingEl = document.getElementById("loopTimeRemaining");
 const distanceRemainingEl = document.getElementById("distanceRemaining");
@@ -75,6 +79,7 @@ let firstFix = true;
 let loopVariant = 1;
 let loopCoords = [];
 let raceLoopLengthM = 0;
+let loopDirections = [];
 let loopElevationGainM = null;
 let loopElevationPromise = Promise.resolve(null);
 let elevationRequestId = 0;
@@ -107,6 +112,35 @@ let roomParticipants = {};
 
 function setStatus(message) {
   statusEl.textContent = message;
+}
+
+function renderNavigationGuidance() {
+  const shouldShow = raceRole === "runner" &&
+    participantState === "on-loop" &&
+    !participantDnf &&
+    participantLocation &&
+    loopCoords.length > 1;
+  navigationGuidance.hidden = !shouldShow;
+  if (!shouldShow) return;
+
+  const remainingM = calculateDistanceToBase(participantLocation, loopCoords);
+  if (!Number.isFinite(remainingM)) {
+    navigationInstruction.textContent = "Follow the highlighted route";
+    navigationDistance.textContent = "";
+    return;
+  }
+  const progressM = Math.max(0, LOOP_LENGTH_M - remainingM);
+  const nextDirection = loopDirections.find(
+    (direction) => direction.distanceAlongRouteM > progressM + 15
+  );
+  if (nextDirection) {
+    navigationInstruction.textContent = nextDirection.text;
+    navigationDistance.textContent =
+      `In ${Math.round(nextDirection.distanceAlongRouteM - progressM)} m`;
+  } else {
+    navigationInstruction.textContent = "Follow the highlighted route to the base";
+    navigationDistance.textContent = `${(remainingM / 1000).toFixed(2)} km to base`;
+  }
 }
 
 function chooseHostRole() {
@@ -158,6 +192,7 @@ function changeRole() {
   participantLocation = null;
   loopCoords = [];
   raceLoopLengthM = 0;
+  loopDirections = [];
   clearLoopElevation();
   mapView.clearRaceOverlays();
   roleSelector.hidden = false;
@@ -191,15 +226,8 @@ subscribeToServerClock((offset) => {
   setStatus(`Could not sync race clock: ${error.message}`);
 });
 
-function createParticipantId() {
-  if (typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function getParticipantIdForRoom(code) {
+function getParticipantId() {
+  // Use the Firebase UID as the participant key so database rules can enforce ownership.
   return auth.currentUser?.uid || null;
 }
 
@@ -236,8 +264,11 @@ function setStartMarker(start) {
   mapView.setStartMarker(start);
 }
 
-function drawLoop(coords, knownElevationGainM = null) {
+function drawLoop(coords, knownElevationGainM = null, directions = []) {
   loopCoords = fitLoopToLength(coords, LOOP_LENGTH_M);
+  loopDirections = Array.isArray(directions) && directions.length > 0
+    ? directions
+    : getLoopTurnDirections(loopCoords);
   mapView.drawLoop(loopCoords);
   raceLoopLengthM = LOOP_LENGTH_M;
   const requestId = ++elevationRequestId;
@@ -251,6 +282,7 @@ function drawLoop(coords, knownElevationGainM = null) {
     elevationGainEl.textContent = "Estimating elevation gain…";
     loopElevationPromise = getLoopElevationGain(loopCoords)
       .then((gain) => {
+        // Ignore an older lookup if the host has since drawn another loop.
         if (requestId !== elevationRequestId) return null;
         loopElevationGainM = gain;
         elevationGainEl.textContent = `Estimated elevation gain: +${gain} m`;
@@ -414,6 +446,7 @@ function markParticipantDnf(timing, now, dnfLoopNumber = timing.loopNumber) {
 function renderRaceDashboard(now = getCurrentTime()) {
   if (raceDashboard.hidden) return;
   renderParticipants(now);
+  renderNavigationGuidance();
 
   const timing = getRaceTiming(now);
   if (!timing) {
@@ -580,6 +613,9 @@ function updateParticipantLocation(coords, forceSync = false) {
     });
   }
 
+  if (raceRole === "runner" && participantState === "on-loop") {
+    mapView.panTo([coords.latitude, coords.longitude]);
+  }
   renderRaceDashboard(now);
 }
 
@@ -655,13 +691,14 @@ async function createRace() {
     }
     setStatus("Checking for an available room code...");
     const createdCode = await roomRepository.create(startPosition);
-    participantId = getParticipantIdForRoom(createdCode);
+    participantId = getParticipantId();
 
     // A pre-race loop may have been drawn before the start point was selected.
     if (mapView.hasLoop()) {
       mapView.clearLoop();
       loopCoords = [];
       raceLoopLengthM = 0;
+      loopDirections = [];
       clearLoopElevation();
     }
     roomCode = createdCode;
@@ -717,6 +754,7 @@ function setSelectedStartPoint(latlng) {
     mapView.clearLoop();
     loopCoords = [];
     raceLoopLengthM = 0;
+    loopDirections = [];
     clearLoopElevation();
   }
   setStatus("Starting point selected. Create the race when ready.");
@@ -751,6 +789,7 @@ function startManualDrawing() {
     mapView.clearLoop();
     loopCoords = [];
     raceLoopLengthM = 0;
+    loopDirections = [];
     clearLoopElevation();
     lockLoopButton.hidden = true;
   }
@@ -798,7 +837,7 @@ async function generateHostLoop() {
   setStatus("Generating loop…");
   try {
     const result = await generateLoop(loopStart.lat, loopStart.lng, variant);
-    drawLoop(result.coords);
+    drawLoop(result.coords, null, result.directions);
     setStatus(`Loop generated: ${(LOOP_LENGTH_M / 1000).toFixed(2)} km exactly. Click again for another variant.`);
   } catch (error) {
     setStatus(`Could not generate loop: ${error.message}. Try again or use 'Draw loop manually'.`);
@@ -821,7 +860,8 @@ async function lockLoop() {
     const loop = {
       coords: loopCoords,
       lengthM,
-      lockedAt
+      lockedAt,
+      directions: loopDirections
     };
     if (Number.isFinite(elevationGainM)) {
       loop.elevationGainM = elevationGainM;
@@ -873,7 +913,7 @@ function displayLockedRoomLoop(room) {
   startRaceButton.hidden = true;
   if (displayedLoopLockedAt === room.loop.lockedAt) return;
   displayedLoopLockedAt = room.loop.lockedAt;
-  drawLoop(room.loop.coords, room.loop.elevationGainM);
+  drawLoop(room.loop.coords, room.loop.elevationGainM, room.loop.directions);
 }
 
 // Subscribe after confirming the room exists; runners only display the host's loop.
@@ -905,7 +945,7 @@ async function joinRace() {
   setStatus(`Looking up room ${code}…`);
   try {
     await ensureSignedIn();
-    participantId = getParticipantIdForRoom(code);
+    participantId = getParticipantId();
     const snapshot = await roomRepository.read(code);
     if (!snapshot.exists()) {
       throw new Error(`Room ${code} was not found.`);
