@@ -4,7 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Backyard Ultra Tracker</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="vendor/firebase-app-compat.js"></script>
+  <script src="vendor/firebase-auth-compat.js"></script>
+  <script src="vendor/firebase-database-compat.js"></script>
+  <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -18,24 +21,43 @@
         </div>
       </div>
       <div class="header-tools">
-        <p id="status" class="status" aria-live="polite">Location tracking has not started.</p>
-        <button id="startTracking" class="button-accent" type="button">Start tracking</button>
+        <p id="status" class="status" aria-live="polite">Choose how you are participating.</p>
+        <button id="changeRole" class="button-accent" type="button" hidden>Change selection</button>
+        <button id="startTracking" class="button-accent" type="button" hidden>Start tracking</button>
       </div>
     </header>
 
     <main class="dashboard">
       <aside class="side-panel">
-        <section id="hostPanel" class="panel">
+        <section id="roleSelector" class="panel role-selector">
+          <p class="panel-kicker">Get started</p>
+          <h2>How are you taking part?</h2>
+          <p class="panel-hint">Choose an option to see only the controls you need.</p>
+          <div class="role-options">
+            <button id="chooseHost" class="button-primary role-card" type="button">
+              <strong>Race host</strong>
+              <span>Create a race, draw a loop, and start the event.</span>
+            </button>
+            <button id="chooseParticipant" class="role-card" type="button">
+              <strong>Participant</strong>
+              <span>Enter a room code and join an existing race.</span>
+            </button>
+          </div>
+        </section>
+
+        <section id="hostPanel" class="panel" hidden>
           <p class="panel-kicker">Organize</p>
           <h2>Host a race</h2>
           <div class="controls">
             <label>Your name <input id="hostName" type="text" autocomplete="name" placeholder="Trail name"></label>
-            <button id="createRace" class="button-primary" type="button">Create race</button>
+            <button id="chooseStartPoint" type="button">Choose start on map</button>
+            <p id="selectedStartPoint" class="panel-hint" aria-live="polite">No start point selected. Choose a point on the map before creating the race.</p>
+            <button id="createRace" class="button-primary" type="button" disabled>Create race</button>
           </div>
           <div class="controls controls-spaced">
             <button id="generateLoop" class="button-accent" type="button">Generate loop</button>
           </div>
-          <p class="panel-hint">Starts from the map center before a race is created, or from the race base afterward.</p>
+          <p class="panel-hint">Choose the race base on the map first. Loop generation then routes from your selected point.</p>
           <div id="hostRoomInfo" hidden>
             <p class="room-code-label">Share this room code</p>
             <div id="roomCodeDisplay" class="room-code"></div>
@@ -54,7 +76,7 @@
           </div>
         </section>
 
-        <section id="runnerPanel" class="panel">
+        <section id="runnerPanel" class="panel" hidden>
           <p class="panel-kicker">Join your crew</p>
           <h2>Runner access</h2>
           <div class="controls">
@@ -109,20 +131,21 @@
         </section>
       </aside>
 
-      <section class="map-panel" aria-label="Race course map">
+      <section id="mapPanel" class="map-panel" aria-label="Race course map" hidden>
         <div class="map-heading">
           <div>
             <p class="map-kicker">Course overview</p>
             <h2>Race map</h2>
           </div>
           <p id="loopLength" aria-live="polite"></p>
+          <p id="elevationGain" aria-live="polite"></p>
         </div>
         <div id="map"></div>
       </section>
     </main>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="vendor/leaflet.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

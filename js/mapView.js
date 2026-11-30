@@ -28,6 +28,10 @@ export function createMapView(mapElement, loopLengthElement) {
       map.panTo(position);
     },
 
+    invalidateSize() {
+      map.invalidateSize({ pan: false });
+    },
+
     hasLoop() {
       return loopLine !== null;
     },
@@ -66,13 +70,39 @@ export function createMapView(mapElement, loopLengthElement) {
       loopLengthElement.textContent = "";
     },
 
+    clearRaceOverlays() {
+      if (gpsMarker) {
+        map.removeLayer(gpsMarker);
+        gpsMarker = null;
+      }
+      if (startMarker) {
+        map.removeLayer(startMarker);
+        startMarker = null;
+      }
+      if (loopLine) {
+        map.removeLayer(loopLine);
+        loopLine = null;
+      }
+      if (manualLine) {
+        map.removeLayer(manualLine);
+        manualLine = null;
+      }
+      for (const participantMarker of participantMarkers.values()) {
+        map.removeLayer(participantMarker);
+      }
+      participantMarkers.clear();
+      loopLengthElement.textContent = "";
+    },
+
     setGpsPosition(position, name) {
+      const tooltipNode = document.createElement("span");
+      tooltipNode.textContent = name;
       if (!gpsMarker) {
         gpsMarker = L.marker(position).addTo(map);
-        gpsMarker.bindTooltip(name, { permanent: true, direction: "top" });
+        gpsMarker.bindTooltip(tooltipNode, { permanent: true, direction: "top" });
       } else {
         gpsMarker.setLatLng(position);
-        gpsMarker.setTooltipContent(name);
+        gpsMarker.setTooltipContent(tooltipNode);
       }
     },
 
@@ -107,6 +137,8 @@ export function createMapView(mapElement, loopLengthElement) {
     },
 
     setParticipantMarker(id, position, tooltip) {
+      const tooltipNode = document.createElement("span");
+      tooltipNode.textContent = tooltip;
       let participantMarker = participantMarkers.get(id);
       if (!participantMarker) {
         participantMarker = L.circleMarker(position, {
@@ -116,7 +148,7 @@ export function createMapView(mapElement, loopLengthElement) {
           fillColor: "#c8f169",
           fillOpacity: 0.95
         }).addTo(map);
-        participantMarker.bindTooltip(tooltip, {
+        participantMarker.bindTooltip(tooltipNode, {
           permanent: true,
           direction: "top",
           offset: [0, -6]
@@ -124,7 +156,7 @@ export function createMapView(mapElement, loopLengthElement) {
         participantMarkers.set(id, participantMarker);
       } else {
         participantMarker.setLatLng(position);
-        participantMarker.setTooltipContent(tooltip);
+        participantMarker.setTooltipContent(tooltipNode);
       }
     },
 

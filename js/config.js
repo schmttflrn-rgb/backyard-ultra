@@ -9,7 +9,7 @@ export const FIREBASE_CONFIG = {
   measurementId: "G-D0GFNX4V3D"
 };
 
-export const ROUTER_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/driving/";
+export const ROUTER_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/";
 export const LOOP_LENGTH_M = 6700;
 export const LOOP_DURATION_MS = 60 * 60 * 1000;
 export const LOOP_START_GRACE_MS = 60 * 1000;

@@ -1,11 +1,4 @@
-import {
-  get,
-  onValue,
-  ref,
-  runTransaction,
-  update
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
-import { database } from "./firebaseClient.js";
+import { auth, database, ensureSignedIn } from "./firebaseClient.js";
 import { ROOM_LETTERS } from "./config.js";
 
 function makeRoomCode() {
@@ -20,18 +13,20 @@ function makeRoomCode() {
 // Centralize Realtime Database access so UI workflows stay persistence-agnostic.
 export const roomRepository = {
   async create(start) {
+    const user = await ensureSignedIn();
     for (let attempt = 0; attempt < 12; attempt += 1) {
       const code = makeRoomCode();
-      const result = await runTransaction(
-        ref(database, `rooms/${code}`),
+      const result = await database.ref(`rooms/${code}`).transaction(
         (currentRoom) => {
           if (currentRoom !== null) return;
           return {
             start: { ...start, createdAt: Date.now() },
-            status: "setup"
+            status: "setup",
+            hostUid: user.uid
           };
         },
-        { applyLocally: false }
+        null,
+        false
       );
       if (result.committed) return code;
     }
@@ -39,24 +34,29 @@ export const roomRepository = {
   },
 
   read(code) {
-    return get(ref(database, `rooms/${code}`));
+    return database.ref(`rooms/${code}`).once("value");
   },
 
   subscribe(code, onRoom, onError) {
-    return onValue(ref(database, `rooms/${code}`), onRoom, onError);
+    return database.ref(`rooms/${code}`).on("value", onRoom, onError);
   },
 
   subscribeParticipants(code, onParticipants, onError) {
-    return onValue(ref(database, `rooms/${code}/participants`), onParticipants, onError);
+    return database.ref(`rooms/${code}/participants`).on("value", onParticipants, onError);
+  },
+
+  unsubscribe(code) {
+    database.ref(`rooms/${code}`).off();
+    database.ref(`rooms/${code}/participants`).off();
   },
 
   lockLoop(code, loop) {
-    return update(ref(database, `rooms/${code}`), { loop, status: "ready" });
+    return database.ref(`rooms/${code}`).update({ loop, status: "ready" });
   },
 
   async startRace(code, startedAt) {
-    const roomRef = ref(database, `rooms/${code}`);
-    const roomSnapshot = await get(roomRef);
+    const roomRef = database.ref(`rooms/${code}`);
+    const roomSnapshot = await roomRef.once("value");
     const room = roomSnapshot.val();
     if (!room || room.status !== "ready" || !room.loop) {
       const message = room?.status === "running"
@@ -65,29 +65,32 @@ export const roomRepository = {
       throw new Error(message);
     }
 
-    const result = await runTransaction(
-      ref(database, `rooms/${code}/raceStartedAt`),
+    const result = await roomRef.child("raceStartedAt").transaction(
       (currentStart) => {
         if (currentStart != null) return;
         return startedAt;
       },
-      { applyLocally: false }
+      null,
+      false
     );
 
     let canonicalStart = result.committed ? result.snapshot.val() : null;
     if (!Number.isFinite(canonicalStart)) {
-      const existingStart = await get(ref(database, `rooms/${code}/raceStartedAt`));
+      const existingStart = await roomRef.child("raceStartedAt").once("value");
       canonicalStart = existingStart.val();
     }
     if (!Number.isFinite(canonicalStart)) {
       throw new Error("Could not claim a shared race start time.");
     }
 
-    await update(roomRef, { status: "running" });
+    await roomRef.update({ status: "running" });
     return canonicalStart;
   },
 
   updateParticipant(code, id, participant) {
-    return update(ref(database, `rooms/${code}/participants/${id}`), participant);
+    if (!auth.currentUser || auth.currentUser.uid !== id) {
+      return Promise.reject(new Error("Participant identity mismatch."));
+    }
+    return database.ref(`rooms/${code}/participants/${id}`).update(participant);
   }
 };

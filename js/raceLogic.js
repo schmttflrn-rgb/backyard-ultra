@@ -34,7 +34,7 @@ export function closedLoopFrom(coords, start) {
   return closed;
 }
 
-// Scale around the base; this exact-length correction may move points off mapped paths.
+// Scale around the base so loop geometry measures the exact target distance.
 export function fitLoopToLength(coords, targetM) {
   if (!Number.isFinite(targetM) || targetM <= 0) {
     throw new Error("The target loop length must be a positive distance.");

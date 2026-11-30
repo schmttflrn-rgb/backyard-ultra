@@ -254,6 +254,17 @@ input::placeholder { color: #788276; }
 
 .race-totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .controls-spaced { margin-top: 14px; }
+.role-selector { min-width: 300px; }
+.role-options { display: grid; gap: 10px; margin-top: 18px; }
+.role-card {
+  min-height: 82px;
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  text-align: left;
+}
+.role-card strong { font-size: 16px; }
+.role-card span { font-size: 12px; font-weight: 500; line-height: 1.35; opacity: 0.78; }
 
 .race-metric {
   padding: 11px;
@@ -347,7 +358,7 @@ input::placeholder { color: #788276; }
   text-transform: uppercase;
 }
 
-#loopLength {
+#loopLength, #elevationGain {
   margin: 0;
   padding: 8px 11px;
   border: 1px solid #53643d;
@@ -360,6 +371,7 @@ input::placeholder { color: #788276; }
 }
 
 #loopLength:empty { display: none; }
+#elevationGain:empty { display: none; }
 
 #map {
   height: min(72vh, 820px);

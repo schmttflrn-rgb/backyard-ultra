@@ -1,0 +1,36 @@
+{
+  "rules": {
+    "rooms": {
+      ".read": false,
+      ".write": false,
+      "$room": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() && newData.child('hostUid').val() === auth.uid)",
+        "hostUid": {
+          ".validate": "newData.isString()"
+        },
+        "start": {
+          ".write": "auth != null && (!data.exists() || data.parent().child('hostUid').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'createdAt'])"
+        },
+        "status": {
+          ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
+          ".validate": "newData.isString()"
+        },
+        "loop": {
+          ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid"
+        },
+        "raceStartedAt": {
+          ".write": "auth != null && data.parent().child('hostUid').val() === auth.uid",
+          ".validate": "newData.isNumber()"
+        },
+        "participants": {
+          "$participant": {
+            ".write": "auth != null && auth.uid === $participant",
+            ".validate": "newData.hasChildren(['name', 'joinedAt'])"
+          }
+        }
+      }
+    }
+  }
+}
